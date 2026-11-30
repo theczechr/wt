@@ -155,6 +155,8 @@ func main() {
 		fmt.Println(target)
 	case "reap":
 		os.Exit(runReap(cfg, os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	case "clean":
+		os.Exit(runClean(cfg, os.Args[2:], os.Stdout, os.Stderr))
 	case "hooks":
 		os.Exit(runHooks(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "timer":
@@ -273,7 +275,7 @@ func main() {
 // usage is the one-line summary printed by `wt help` and by the unknown
 // -reserved-word failure path.
 const usage = "usage: wt [status|new|bootstrap|open <branch>|<branch>|<PR>|" +
-	"reap [<path>|--all] [--dry-run] [--json]|hooks install claude|timer install|uninstall|status|" +
+	"reap [<path>|--all] [--dry-run] [--json]|clean [--dry-run] [--json]|hooks install claude|timer install|uninstall|status|" +
 	"branches --unpushed|hook <name>]"
 
 // nonNilWorkspaces normalises a nil slice to an empty one. wt status is a
@@ -356,7 +358,7 @@ func handOff(path, sessionID string) {
 // branch. `wt open <branch>` exists so a branch whose name collides with one
 // of these is still reachable.
 var reservedCommands = map[string]bool{
-	"status": true, "new": true, "bootstrap": true, "reap": true,
+	"status": true, "new": true, "bootstrap": true, "reap": true, "clean": true,
 	"open": true, "hook": true, "hooks": true, "timer": true, "branches": true,
 	"help": true, "-h": true, "--help": true,
 }

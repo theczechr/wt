@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/theczechr/ephemera/internal/artifacts"
 	"github.com/theczechr/ephemera/internal/config"
 	"github.com/theczechr/ephemera/internal/ephemeral"
 	"github.com/theczechr/ephemera/internal/resolve"
@@ -28,6 +29,8 @@ const reapUsage = "usage: wt reap [<path> | --all] [--dry-run] [--json] [--quiet
 //	--dry-run                    decide only; delete nothing
 //	--json                       decisions as a JSON array on stdout
 //	--quiet                      no output except errors (background sweeps)
+//
+// --all then runs the artifact sweep (see `wt clean`).
 func runReap(cfg config.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var all, dryRun, asJSON, quiet bool
 	target := ""
@@ -69,7 +72,22 @@ func runReap(cfg config.Config, args []string, stdin io.Reader, stdout, stderr i
 			fmt.Fprintln(stderr, "wt: reap:", err)
 			return 1
 		}
-		return printDecisions(stdout, stderr, ds, dryRun, asJSON, quiet)
+		code := printDecisions(stdout, stderr, ds, dryRun, asJSON, quiet)
+		// Then delete the build output of idle worktrees -- the reaper
+		// removes only wt's own ephemerals, but every worktree's target/
+		// and node_modules/ fill the disk. --json keeps its output the
+		// reap decisions alone; `wt clean --json` has these.
+		as, err := sweepArtifacts(cfg, dryRun)
+		if err != nil && !errors.Is(err, artifacts.ErrBusy) {
+			fmt.Fprintln(stderr, "wt: reap: build output:", err)
+			if code == 0 {
+				code = 1
+			}
+		}
+		if !quiet && !asJSON {
+			printArtifactDecisions(stdout, as, dryRun, false)
+		}
+		return code
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), collectTimeout)
