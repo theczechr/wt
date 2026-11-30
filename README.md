@@ -57,6 +57,7 @@ automatically.
    | `default_remote` | `origin` | remote used to resolve a branch that exists only upstream |
    | `ephemeral` | `true` | set `false` to stop wt creating ephemerals for this repo |
    | `idle_days` | `3` | days an unused worktree with your own commits is kept before it counts as done (see "Cleanup"); also settable globally |
+   | `clone` | — | ignored directories such as `node_modules` or `target` that bootstrap gives each new worktree as a copy-on-write clone of the primary's (see "Build output") |
 
    Global keys (top level of the file):
 
@@ -64,6 +65,8 @@ automatically.
    | --- | --- | --- |
    | `idle_days` | `3` | default for every repo; a `[repo.X]` value overrides it |
    | `reap_trigger_interval` | `"10m"` | minimum gap between the background sweeps that `wt` commands start (see "Triggers") |
+   | `artifacts` | `["node_modules", "target", ".next", ".turbo", ".svelte-kit"]` | build-output directory names the artifact sweep may delete; `[]` turns it off (see "Build output") |
+   | `artifact_idle_days` | `2` | days a worktree must sit unused before its build output is deleted |
 
    See
    `docs/superpowers/specs/2026-08-13-worktree-dashboard-design.md` for the
@@ -82,6 +85,7 @@ automatically.
 | `wt bootstrap <path>` | bootstrap an existing worktree (used by the hook) |
 | `wt reap [path]` | remove an ephemeral worktree if it is done and passes every safety check (used by the `SessionEnd` hook when no path is given) |
 | `wt reap --all [--dry-run] [--json]` | sweep every configured repo; `--dry-run` prints `reap` or `keep` plus the reason per worktree and deletes nothing |
+| `wt clean [--dry-run] [--json]` | delete the build output of idle worktrees now; `--dry-run` shows what would go and why the rest stays (see "Build output") |
 | `wt hooks install claude [--yes]` | add the `SessionEnd` hook to `~/.claude/settings.json` after confirmation |
 | `wt timer install\|uninstall\|status` | manage an hourly background sweep (launchd on macOS, systemd user timer on Linux) |
 | `wt branches --unpushed` | list local branches with unpushed commits and no worktree, as `repo<TAB>branch` |
@@ -267,6 +271,55 @@ Anything else, including a branch you created yourself, stays.
 
 A restored worktree loses its marker along with its directory, so it becomes
 permanent and is never reaped again.
+
+### Build output
+
+Removing a worktree needs every check above, so most worktrees -- yours,
+Claude Code's in `.claude/worktrees`, T3 Code's in `~/.t3/worktrees` -- are
+never removed automatically. What fills the disk is not them but their build
+output: a few megabytes of source next to a 30-50 GB Rust `target/` or a
+1 GB `node_modules/`.
+
+`wt reap --all` (and so the hourly timer and the background sweep) therefore
+also runs the **artifact sweep**, which `wt clean` runs on its own. In every
+worktree except the primary checkouts -- including T3 Code worktrees of repos
+that are not in the config -- it deletes the directories named in
+`artifacts` when all of these hold:
+
+- git reports the directory ignored, and it contains no tracked file;
+- it is not a symlink, and not inside `.git`, a submodule or a nested
+  repository; it is at most three levels below the worktree root;
+- no process has its working directory inside the worktree -- any process,
+  not just the ones the dashboard shows; a process list that cannot be read
+  aborts the sweep;
+- the worktree has been unused for `artifact_idle_days` (default 2). Used
+  means a new HEAD reflog entry (commit, checkout, reset), a modified
+  uncommitted file, or a change to the build directory or its direct
+  children. The index's and reflog file's mtimes are ignored: `git status`
+  and maintenance touch them without anyone working there.
+
+The worktree, its branch and its uncommitted changes are never touched; the
+cost of a wrong call is a rebuild. A directory is renamed aside before it is
+deleted, so a build starting mid-delete sees it missing rather than half
+gone. Each deletion is logged to `reap.log` as `cleaned`.
+
+The other half is not making the copies in the first place: list
+directories under a repo's `clone` and bootstrap gives a new worktree a
+copy-on-write clone of the primary's (one `clonefile` call on APFS, `cp
+--reflink=always` on btrfs/XFS). It shares disk blocks until either side
+rewrites a file, and the worktree starts with dependencies installed and a
+warm build cache. Bootstrap never falls back to a real copy, never replaces
+an existing directory, and a failed clone does not skip `post_create`.
+
+```toml
+[repo.platform]
+clone = ["target"]
+
+[repo.web]
+clone = ["node_modules"]
+```
+
+`du` counts a clone at full size; use `df` to see what it really costs.
 
 ### Seeing why something is still there
 

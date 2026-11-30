@@ -217,3 +217,42 @@ func TestLoadRejectsEscapingEphemeralDir(t *testing.T) {
 		}
 	}
 }
+
+func TestArtifactAndCloneKeys(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) string {
+		p := filepath.Join(dir, "c.toml")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cfg, err := Load(write("[repo.a]\nclone = [\"node_modules\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.EffectiveArtifacts(); len(got) != len(DefaultArtifacts) {
+		t.Errorf("absent artifacts = %v, want defaults", got)
+	}
+	if cfg.EffectiveArtifactIdleDays() != 2 {
+		t.Errorf("default artifact idle = %d", cfg.EffectiveArtifactIdleDays())
+	}
+	if cfg.Repos["a"].Clone[0] != "node_modules" {
+		t.Error("clone not parsed")
+	}
+	cfg, err = Load(write("artifacts = []\nartifact_idle_days = 5\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.EffectiveArtifacts()) != 0 || cfg.EffectiveArtifactIdleDays() != 5 {
+		t.Error("explicit empty list must disable the sweep; idle days must be read")
+	}
+	for _, bad := range []string{
+		"artifacts = [\"a/b\"]\n", "artifacts = [\".git\"]\n", "artifacts = [\"..\"]\n",
+		"[repo.a]\nclone = [\"../x\"]\n", "[repo.a]\nclone = [\"/abs\"]\n", "[repo.a]\nclone = [\".git/x\"]\n",
+	} {
+		if _, err := Load(write(bad)); err == nil {
+			t.Errorf("config %q must be rejected", bad)
+		}
+	}
+}

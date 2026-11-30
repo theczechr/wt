@@ -85,3 +85,25 @@ func LogReap(worktree string, err error, reason string) {
 // diagnostics folded into errors carry newlines, and a tab would shift every
 // column after it.
 var logField = strings.NewReplacer("\t", " ", "\n", " ", "\r", " ")
+
+// TryLock takes the named sweep lock for another package's sweep, such as
+// the artifact sweep. ok is false when someone else holds it.
+func TryLock(name string) (release func(), ok bool, err error) {
+	return acquireLock(name)
+}
+
+// LogLine appends a reap.log line with an explicit outcome, for sweeps
+// whose result is not "reaped".
+func LogLine(worktree, outcome, reason string) {
+	dir := StateDir()
+	if os.MkdirAll(dir, 0o755) != nil {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "reap.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s\t%s\t%s\t%s\n", time.Now().Format(time.RFC3339), worktree,
+		logField.Replace(outcome), logField.Replace(reason))
+}

@@ -281,7 +281,8 @@ func Submodules(ctx context.Context, target string, r config.Repo) error {
 	return nil
 }
 
-// Run performs the whole bootstrap: env files, submodules, post-create hooks.
+// Run performs the whole bootstrap: env files, cloned build directories,
+// submodules, post-create hooks.
 //
 // The three stages are independent, so a failure in one does not skip the
 // others: every stage runs, and their errors are reported together. This is
@@ -291,6 +292,9 @@ func Submodules(ctx context.Context, target string, r config.Repo) error {
 // A partial bootstrap is worth strictly more than an abandoned one, provided
 // the caller is told exactly which parts did not happen.
 //
+// Cloning (CloneDirs) is the exception: it is an optimisation, so its
+// failure is reported but never skips anything.
+//
 // post_create is the one stage gated on its predecessors: it runs commands
 // like `deno install` that assume env files and submodules are already
 // there, so running it over a half-prepared worktree invites a confusing
@@ -299,6 +303,9 @@ func Submodules(ctx context.Context, target string, r config.Repo) error {
 func Run(ctx context.Context, primary, target string, r config.Repo) error {
 	var errs []error
 	errs = append(errs, LinkEnv(primary, target, r)...)
+	// A failed clone only costs a cold install or build, which post_create
+	// is there to do anyway, so it is reported but does not gate it.
+	cloneErrs := CloneDirs(primary, target, r)
 	if err := Submodules(ctx, target, r); err != nil {
 		errs = append(errs, err)
 	}
@@ -307,15 +314,15 @@ func Run(ctx context.Context, primary, target string, r config.Repo) error {
 		if len(r.PostCreate) > 0 {
 			errs = append(errs, fmt.Errorf("post_create skipped: an earlier stage failed"))
 		}
-		return errors.Join(errs...)
+		return errors.Join(append(errs, cloneErrs...)...)
 	}
 
 	for _, c := range r.PostCreate {
 		cmd := exec.CommandContext(ctx, "sh", "-c", c)
 		cmd.Dir = target
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("post_create %q: %w: %s", c, err, out)
+			return errors.Join(append(cloneErrs, fmt.Errorf("post_create %q: %w: %s", c, err, out))...)
 		}
 	}
-	return nil
+	return errors.Join(cloneErrs...)
 }

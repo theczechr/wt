@@ -33,7 +33,7 @@ func sweepEnv(env []string) []string {
 // help and timer are not worktree work.
 func spawnsSweep(cmd string) bool {
 	switch cmd {
-	case "reap", "hook", "", "help", "-h", "--help", "timer":
+	case "reap", "clean", "hook", "", "help", "-h", "--help", "timer":
 		return false
 	}
 	return true
